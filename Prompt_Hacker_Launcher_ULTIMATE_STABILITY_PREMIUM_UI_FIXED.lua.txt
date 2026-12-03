@@ -9,9 +9,9 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Player = Players.LocalPlayer
 
-local URL_PC = "https://raw.githubusercontent.com/oskarhorodian-ux/Promt_hacker219MUXA/main/Prompt_Hacker_PC_LANGUAGE_PRELOAD_INKDIVE_FIXED.txt"
+local URL_PC = "https://raw.githubusercontent.com/oskarhorodian-ux/Myscript.laj/main/Prompt_Hacker_PC_LANGUAGE_PRELOAD_INKDIVE_FIXED2.txt"
 
-local URL_MOBILE = "https://raw.githubusercontent.com/oskarhorodian-ux/Promt_hacker219MUXA/main/Prompt_Hacker_MOBILE_LANGUAGE_PRELOAD_INKDIVE_FIXED.txt"
+local URL_MOBILE = "https://raw.githubusercontent.com/oskarhorodian-ux/Myscript.laj/main/Prompt_Hacker_MOBILE_LANGUAGE_PRELOAD_INKDIVE_FIXED2.txt"
 
 -- Защита от повторного открытия лаунчера
 local ENV = (getgenv and getgenv()) or _G
