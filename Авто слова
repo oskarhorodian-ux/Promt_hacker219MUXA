@@ -1,0 +1,366 @@
+-- ============================================================
+--  Настройки
+-- ============================================================
+local DELAY      = 3     -- пауза между отправками, сек
+local TYPE_DELAY = 0.3   -- пауза после ввода текста перед отправкой
+
+-- Стандартный список (используется как основа + резерв)
+local DEFAULT_WORDS = {
+    "fire","water","ice","lightning","earth","wind","light","darkness","gravity","time",
+    "space","poison","lava","plasma","laser","explosion","teleport","flight","speed",
+    "strength","telekinesis","invisibility","shadow","blood","metal","crystal","sand",
+    "nature","sound","magnet","nuke","meteor","black hole","tsunami","tornado",
+    "dragon","phoenix","god","death","life","void","infinity",
+}
+
+-- ============================================================
+--  Сервисы
+-- ============================================================
+local Players = game:GetService("Players")
+local UIS     = game:GetService("UserInputService")
+local RS      = game:GetService("ReplicatedStorage")
+local WS      = game:GetService("Workspace")
+local gui     = Players.LocalPlayer:WaitForChild("PlayerGui")
+
+-- ============================================================
+--  Фильтрация слов
+-- ============================================================
+local BLACKLIST = {}
+for _, w in ipairs({
+    "send","submit","отправить","отправка","start","стоп","stop","старт","play",
+    "buy","sell","equip","unequip","close","open","back","назад","next","prev",
+    "yes","no","ok","cancel","loading","загрузка","level","уровень","coins","монеты",
+    "shop","магазин","inventory","инвентарь","button","кнопка","text","текст",
+    "name","имя","label","image","icon","true","false","null","nil","none","unknown",
+    "unknown","wrong","correct","error","ошибка","confirm","подтвердить",
+}) do BLACKLIST[w] = true end
+
+local function normalizeWord(s)
+    if type(s) ~= "string" then return nil end
+    s = s:match("^%s*(.-)%s*$")
+    if #s < 2 or #s > 30 then return nil end
+    if BLACKLIST[s:lower()] then return nil end
+    if not s:match("^[%a][%a%s%-]*$") then return nil end
+    if s:find("%s%s") then return nil end
+    return s
+end
+
+local function addWord(map, s)
+    local w = normalizeWord(s)
+    if w then map[w:lower()] = w end
+end
+
+-- ============================================================
+--  Сканирование игры
+-- ============================================================
+local function walkModuleTable(t, depth, map)
+    if type(t) ~= "table" or depth > 4 then return end
+
+    -- если таблица похожа на список строк {"fire","water",...} — забираем
+    local total, matches = 0, 0
+    for k, v in pairs(t) do
+        total = total + 1
+        if type(k) == "number" and type(v) == "string" and normalizeWord(v) then
+            matches = matches + 1
+        end
+    end
+    if total > 0 and matches >= 3 and matches >= total * 0.7 then
+        for _, v in pairs(t) do
+            if type(v) == "string" then addWord(map, v) end
+        end
+    end
+
+    -- рекурсия по вложенным таблицам
+    for _, v in pairs(t) do
+        if type(v) == "table" then
+            walkModuleTable(v, depth + 1, map)
+        end
+    end
+end
+
+local function scanGame()
+    local map = {}
+
+    -- 1) Модули в ReplicatedStorage (там обычно лежит полный список)
+    for _, v in ipairs(RS:GetDescendants()) do
+        if v:IsA("ModuleScript") then
+            local ok, result = pcall(require, v)
+            if ok then walkModuleTable(result, 0, map) end
+        end
+    end
+
+    -- 2) StringValue + атрибуты в RS и Workspace
+    for _, root in ipairs({RS, WS}) do
+        for _, v in ipairs(root:GetDescendants()) do
+            if v:IsA("StringValue") then addWord(map, v.Value) end
+            for _, val in pairs(v:GetAttributes()) do
+                if type(val) == "string" then addWord(map, val) end
+            end
+        end
+    end
+
+    -- 3) Имена Tool / Model (часто силы = Tools)
+    for _, v in ipairs(WS:GetDescendants()) do
+        if v:IsA("Tool") then addWord(map, v.Name) end
+    end
+
+    -- 4) Тексты в UI (включая скрытые — там альбом с силами)
+    for _, v in ipairs(gui:GetDescendants()) do
+        if v:IsA("TextLabel") or v:IsA("TextButton") or v:IsA("TextBox") then
+            addWord(map, v.Text)
+        end
+    end
+
+    -- 5) Добавляем стандартный список (гарантированный резерв)
+    for _, w in ipairs(DEFAULT_WORDS) do addWord(map, w) end
+
+    -- в отсортированный массив
+    local arr = {}
+    for _, orig in pairs(map) do table.insert(arr, orig) end
+    table.sort(arr, function(a, b) return a:lower() < b:lower() end)
+    return arr
+end
+
+-- ============================================================
+--  UI
+-- ============================================================
+local screen = Instance.new("ScreenGui")
+screen.Name = "SuperpowerTyper"
+screen.ResetOnSpawn = false
+screen.IgnoreGuiInset = true
+screen.DisplayOrder = 100
+screen.Parent = gui
+
+local function newButton(text, y, h)
+    local b = Instance.new("TextButton")
+    b.Size              = UDim2.new(0, 240, 0, h or 40)
+    b.Position          = UDim2.new(0.5, -120, 0, y)
+    b.Text              = text
+    b.TextScaled        = true
+    b.BackgroundColor3  = Color3.fromRGB(25, 25, 25)
+    b.TextColor3        = Color3.new(1, 1, 1)
+    b.Parent            = screen
+    return b
+end
+
+local mainBtn  = newButton("1) Нажми на поле ввода", 10)
+local scanBtn  = newButton("2) Скан всей игры", 55)
+local editBtn  = newButton("3) Редактировать список", 100)
+
+local info = Instance.new("TextLabel")
+info.Size                   = UDim2.new(0, 340, 0, 26)
+info.Position               = UDim2.new(0.5, -170, 0, 145)
+info.BackgroundColor3       = Color3.new(0, 0, 0)
+info.BackgroundTransparency = 0.35
+info.TextColor3             = Color3.new(1, 1, 1)
+info.TextScaled             = true
+info.Text                   = "Готов"
+info.Parent                 = screen
+
+-- окно редактора
+local editFrame = Instance.new("Frame")
+editFrame.Size              = UDim2.new(0, 440, 0, 400)
+editFrame.Position          = UDim2.new(0.5, -220, 0.5, -200)
+editFrame.BackgroundColor3  = Color3.fromRGB(20, 20, 20)
+editFrame.BorderSizePixel   = 2
+editFrame.BorderColor3      = Color3.new(1, 1, 1)
+editFrame.Visible           = false
+editFrame.Parent            = screen
+
+local editBox = Instance.new("TextBox")
+editBox.Size               = UDim2.new(1, -20, 1, -70)
+editBox.Position           = UDim2.new(0, 10, 0, 10)
+editBox.BackgroundColor3   = Color3.fromRGB(10, 10, 10)
+editBox.TextColor3         = Color3.new(1, 1, 1)
+editBox.TextSize           = 16
+editBox.MultiLine          = true
+editBox.ClearTextOnFocus   = false
+editBox.TextXAlignment     = Enum.TextXAlignment.Left
+editBox.TextYAlignment     = Enum.TextYAlignment.Top
+editBox.Text               = ""
+editBox.Parent             = editFrame
+
+local editSave  = Instance.new("TextButton")
+editSave.Size       = UDim2.new(0, 200, 0, 40)
+editSave.Position   = UDim2.new(0.5, -205, 1, -50)
+editSave.Text       = "Сохранить"
+editSave.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+editSave.TextColor3 = Color3.new(1, 1, 1)
+editSave.TextScaled = true
+editSave.Parent     = editFrame
+
+local editClose = Instance.new("TextButton")
+editClose.Size       = UDim2.new(0, 200, 0, 40)
+editClose.Position   = UDim2.new(0.5, 5, 1, -50)
+editClose.Text       = "Закрыть"
+editClose.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+editClose.TextColor3 = Color3.new(1, 1, 1)
+editClose.TextScaled = true
+editClose.Parent     = editFrame
+
+-- ============================================================
+--  Состояние
+-- ============================================================
+local words   = {}
+local box, submit
+local running = false
+local index   = 1
+local hooks   = {}
+
+local function setWords(list)
+    words = list
+    index = 1
+end
+
+-- ============================================================
+--  Выбор поля ввода
+-- ============================================================
+UIS.TextBoxFocused:Connect(function(tb)
+    if tb == box or tb == editBox then return end
+    box = tb
+    if not submit then
+        mainBtn.Text = "Жди... выбери кнопку отправки"
+        for _, v in ipairs(gui:GetDescendants()) do
+            if v:IsA("GuiButton")
+                and v ~= mainBtn and v ~= scanBtn and v ~= editBtn
+                and v ~= editSave and v ~= editClose then
+                table.insert(hooks, v.Activated:Connect(function()
+                    if submit then return end
+                    submit = v
+                    for _, h in ipairs(hooks) do h:Disconnect() end
+                    hooks = {}
+                    mainBtn.Text = "СТАРТ"
+                end))
+            end
+        end
+    else
+        mainBtn.Text = running and "СТОП" or "СТАРТ"
+    end
+end)
+
+-- ============================================================
+--  Нажатие на кнопку отправки
+-- ============================================================
+local function press()
+    if not submit or not submit.Parent then return false end
+    local okA, connA = pcall(getconnections, submit.Activated)
+    local okB, connB = pcall(getconnections, submit.MouseButton1Click)
+    local fired = false
+    if okA and #connA > 0 then
+        pcall(firesignal, submit.Activated)
+        fired = true
+    end
+    if not fired and okB and #connB > 0 then
+        pcall(firesignal, submit.MouseButton1Click)
+        fired = true
+    end
+    return fired
+end
+
+-- ============================================================
+--  Кнопка "Скан всей игры"
+-- ============================================================
+scanBtn.Activated:Connect(function()
+    running = false
+    if submit then mainBtn.Text = "СТАРТ" end
+    info.Text = "Сканирую игру..."
+    task.wait(0.05)
+    local found = scanGame()
+    setWords(found)
+    info.Text = string.format("Найдено слов: %d", #words)
+    editBox.Text = table.concat(words, "\n")
+end)
+
+-- ============================================================
+--  Кнопка "Редактировать список"
+-- ============================================================
+editBtn.Activated:Connect(function()
+    editBox.Text = table.concat(words, "\n")
+    editFrame.Visible = true
+end)
+
+editClose.Activated:Connect(function()
+    editFrame.Visible = false
+end)
+
+editSave.Activated:Connect(function()
+    local list = {}
+    for line in editBox.Text:gmatch("[^\r\n]+") do
+        local s = line:match("^%s*(.-)%s*$")
+        if #s > 0 then table.insert(list, s) end
+    end
+    setWords(list)
+    editFrame.Visible = false
+    info.Text = string.format("Список сохранён: %d слов", #words)
+end)
+
+-- ============================================================
+--  СТАРТ / СТОП
+-- ============================================================
+mainBtn.Activated:Connect(function()
+    if not submit then
+        info.Text = "Сначала нажми на поле ввода и на кнопку отправки"
+        return
+    end
+
+    if running then
+        running = false
+        mainBtn.Text = "СТАРТ"
+        return
+    end
+
+    if #words == 0 then
+        info.Text = "Список пуст — нажми 'Скан всей игры' или отредактируй список"
+        return
+    end
+
+    if index > #words then index = 1 end
+
+    running = true
+    mainBtn.Text = "СТОП"
+
+    task.spawn(function()
+        while running and index <= #words do
+            if not submit or not submit.Parent then
+                running = false
+                submit = nil
+                mainBtn.Text = "1) Нажми на поле ввода"
+                info.Text = "Кнопка отправки пропала — выбери заново"
+                return
+            end
+
+            local word = words[index]
+            info.Text = string.format("[%d/%d] %s", index, #words, word)
+
+            box.Text = word
+            task.wait(TYPE_DELAY)
+
+            if not press() then
+                running = false
+                mainBtn.Text = "СТАРТ"
+                info.Text = "Не удалось отправить слово (firesignal недоступен?)"
+                return
+            end
+
+            index = index + 1
+            task.wait(DELAY)
+        end
+
+        running = false
+        mainBtn.Text = "СТАРТ"
+        if index > #words then
+            info.Text = string.format("Готово! Отправлено слов: %d", #words)
+        end
+    end)
+end)
+
+-- ============================================================
+--  Автоскан при загрузке
+-- ============================================================
+task.defer(function()
+    task.wait(1)
+    local found = scanGame()
+    setWords(found)
+    info.Text = string.format("Автоскан: найдено слов %d", #words)
+    editBox.Text = table.concat(words, "\n")
+end)
